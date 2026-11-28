@@ -6,10 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.spendly.app.ui.SpendlyApp
-import com.spendly.app.ui.SpendlyViewModel
-import com.spendly.app.ui.theme.SpendlyTheme
+import com.spendly.app.ui.SpendlyRootApp
 
 class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
@@ -21,15 +18,10 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val windowSizeClass = calculateWindowSizeClass(this)
-            val spendlyViewModel: SpendlyViewModel = viewModel(
-                factory = SpendlyViewModel.Factory(repository)
+            SpendlyRootApp(
+                repository = repository,
+                widthSizeClass = windowSizeClass.widthSizeClass
             )
-            SpendlyTheme {
-                SpendlyApp(
-                    viewModel = spendlyViewModel,
-                    widthSizeClass = windowSizeClass.widthSizeClass
-                )
-            }
         }
     }
 }

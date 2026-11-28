@@ -20,6 +20,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -46,14 +49,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.spendly.app.R
-import com.spendly.app.data.local.ExpenseEntity
+import com.spendly.app.data.remote.ExpenseDoc
 import com.spendly.app.domain.CategorySummary
 import com.spendly.app.domain.DashboardTotals
 import com.spendly.app.domain.SpendlyConfig
 import com.spendly.app.ui.SpendlyUiState
 import com.spendly.app.ui.components.BudgetStatusBadge
 import com.spendly.app.ui.components.ExpenseRowCard
-import com.spendly.app.ui.components.MonthSwitcherHeader
+import com.spendly.app.ui.components.MonthYearDropdownBar
 import com.spendly.app.ui.components.PaymentMethodBreakdownCard
 import com.spendly.app.ui.theme.LocalSpendlyColors
 import java.math.BigDecimal
@@ -61,14 +64,17 @@ import java.math.BigDecimal
 @Composable
 fun DashboardScreen(
     uiState: SpendlyUiState,
-    onPreviousMonth: () -> Unit,
-    onNextMonth: () -> Unit,
+    onMonthSelected: (Int) -> Unit,
+    onYearSelected: (Int) -> Unit,
     onOpenBudgets: () -> Unit,
+    onOpenAnalytics: () -> Unit,
+    onOpenSavings: () -> Unit,
     onLoadDemoBudget: () -> Unit,
     onCategoryClick: (String) -> Unit,
     onSeeAllExpenses: () -> Unit,
-    onEditExpense: (ExpenseEntity) -> Unit,
-    onRequestDeleteExpense: (ExpenseEntity) -> Unit,
+    onEditExpense: (ExpenseDoc) -> Unit,
+    onRequestDeleteExpense: (ExpenseDoc) -> Unit,
+    onDismissError: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val categoryIconMap = uiState.categories.associate { it.id to it.icon }
@@ -93,23 +99,147 @@ fun DashboardScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item(key = "month_header") {
-                MonthSwitcherHeader(
-                    monthLabel = uiState.selectedMonthLabel,
-                    onPreviousMonth = onPreviousMonth,
-                    onNextMonth = onNextMonth
+            item(key = "month_year_bar") {
+                MonthYearDropdownBar(
+                    selectedMonth = uiState.selectedMonth,
+                    availableYears = uiState.availableYears,
+                    onMonthSelected = onMonthSelected,
+                    onYearSelected = onYearSelected
                 )
+            }
+
+            if (uiState.errorMessage != null) {
+                item(key = "stream_error_banner") {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Text(
+                                text = uiState.errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = onDismissError) {
+                                Text("Dismiss")
+                            }
+                        }
+                    }
+                }
             }
 
             item(key = "hero_card") {
                 HeroBudgetCard(
+                    monthLabel = uiState.selectedMonthLabel,
                     totals = uiState.dashboardTotals,
                     budgetNotes = uiState.monthlyBudget?.notes,
                     onOpenBudgets = onOpenBudgets
                 )
             }
 
-            if (!hasBudgetOrExpenses) {
+            item(key = "quick_insights_row") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Card(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(MaterialTheme.shapes.large)
+                            .clickable(onClick = onOpenSavings)
+                            .testTag("dashboard_savings_card"),
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Savings,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.label_savings_overview),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = SpendlyConfig.formatCurrency(uiState.totalSavingsSaved),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${uiState.savingsGoals.size} active ${if (uiState.savingsGoals.size == 1) "goal" else "goals"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Card(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(MaterialTheme.shapes.large)
+                            .clickable(onClick = onOpenAnalytics)
+                            .testTag("dashboard_analytics_card"),
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.BarChart,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.nav_analytics),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "${String.format("%.1f", uiState.monthlySavingsRatePercent)}%",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Net savings rate",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!hasBudgetOrExpenses && !uiState.isLoading) {
                 item(key = "onboarding_cta") {
                     EmptyMonthSetupCard(
                         onOpenBudgets = onOpenBudgets,
@@ -200,6 +330,7 @@ fun DashboardScreen(
 
 @Composable
 private fun HeroBudgetCard(
+    monthLabel: String,
     totals: DashboardTotals,
     budgetNotes: String?,
     onOpenBudgets: () -> Unit
@@ -239,9 +370,13 @@ private fun HeroBudgetCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isNegativeRemaining) "Over Monthly Budget" else stringResource(R.string.label_remaining),
+                    text = if (isNegativeRemaining) {
+                        "Over Budget • $monthLabel"
+                    } else {
+                        "${stringResource(R.string.label_remaining)} • $monthLabel"
+                    },
                     style = MaterialTheme.typography.labelLarge,
-                    color = Color.White.copy(alpha = 0.82f)
+                    color = Color.White.copy(alpha = 0.85f)
                 )
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -370,18 +505,19 @@ private fun EmptyMonthSetupCard(
                 Button(
                     onClick = onLoadDemoBudget,
                     shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(1.25f)
                         .testTag("load_demo_budget_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = stringResource(R.string.action_load_demo),
+                        text = "Load Demo",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -389,6 +525,7 @@ private fun EmptyMonthSetupCard(
                 OutlinedButton(
                     onClick = onOpenBudgets,
                     shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("setup_budget_cta_button")
@@ -396,7 +533,7 @@ private fun EmptyMonthSetupCard(
                     Icon(
                         imageVector = Icons.Rounded.Tune,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
@@ -499,7 +636,7 @@ private fun CategoryBudgetProgressCard(
                     color = if (summary.isOverBudget) statusColor else MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "${summary.expenseCount} ${if (summary.expenseCount == 1) "expense" else "expenses"}",
+                    text = "${summary.expenseCount} ${if (summary.expenseCount == 1) "transaction" else "transactions"}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

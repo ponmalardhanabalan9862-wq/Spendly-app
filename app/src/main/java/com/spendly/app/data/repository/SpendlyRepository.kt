@@ -1,12 +1,27 @@
 package com.spendly.app.data.repository
 
-import androidx.room.withTransaction
-import com.spendly.app.data.local.CategoryBudgetEntity
-import com.spendly.app.data.local.CategoryEntity
-import com.spendly.app.data.local.ExpenseEntity
-import com.spendly.app.data.local.MessageHistoryEntity
-import com.spendly.app.data.local.MonthlyBudgetEntity
-import com.spendly.app.data.local.SpendlyDatabase
+import android.content.Context
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.snapshots
+import com.spendly.app.R
+import com.spendly.app.data.remote.CategoryBudgetDoc
+import com.spendly.app.data.remote.CategoryDoc
+import com.spendly.app.data.remote.ExpenseDoc
+import com.spendly.app.data.remote.MessageHistoryDoc
+import com.spendly.app.data.remote.MonthlyBudgetDoc
+import com.spendly.app.data.remote.OperationType
+import com.spendly.app.data.remote.SavingsGoalDoc
+import com.spendly.app.data.remote.ThemeModePreference
+import com.spendly.app.data.remote.UserProfileDoc
+import com.spendly.app.data.remote.handleFirestoreError
 import com.spendly.app.domain.ExpenseCalculationResult
 import com.spendly.app.domain.GeneratedNotificationMessage
 import com.spendly.app.domain.PaymentMethod
@@ -15,7 +30,13 @@ import com.spendly.app.domain.SpendlyConfig
 import com.spendly.app.domain.SpendlyMessageGenerator
 import com.spendly.app.domain.SpendlyValidators
 import com.spendly.app.domain.ValidationResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.util.UUID
@@ -34,46 +55,334 @@ sealed interface SimpleActionResult {
     data class Error(val message: String) : SimpleActionResult
 }
 
-class SpendlyRepository(private val database: SpendlyDatabase) {
-    private val dao = database.spendlyDao()
+class SpendlyRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
 
-    fun observeActiveCategories(): Flow<List<CategoryEntity>> = dao.observeActiveCategories()
+    private fun requireUserId(expectedUserId: String? = null): String {
+        val uid = auth.currentUser?.uid
+            ?: throw IllegalStateException("User must be signed in before accessing Spendly data.")
+        if (expectedUserId != null) {
+            check(uid == expectedUserId) { "Signed-in user changed; refusing cross-user access." }
+        }
+        return uid
+    }
 
-    fun observeMonthlyBudget(month: String): Flow<MonthlyBudgetEntity?> =
-        dao.observeMonthlyBudget(month)
+    private fun userDoc(uid: String) = db.collection("users").document(uid)
+    private fun categoriesCol(uid: String) = userDoc(uid).collection("categories")
+    private fun monthlyBudgetsCol(uid: String) = userDoc(uid).collection("monthly_budgets")
+    private fun categoryBudgetsCol(uid: String) = userDoc(uid).collection("category_budgets")
+    private fun expensesCol(uid: String) = userDoc(uid).collection("expenses")
+    private fun savingsGoalsCol(uid: String) = userDoc(uid).collection("savings_goals")
+    private fun messageHistoryCol(uid: String) = userDoc(uid).collection("message_history")
 
-    fun observeAllMonthlyBudgets(): Flow<List<MonthlyBudgetEntity>> =
-        dao.observeAllMonthlyBudgets()
+    private fun <T> Flow<T>.logFirestoreStreamError(
+        uid: String,
+        operationType: OperationType,
+        path: String
+    ): Flow<T> = catch { error ->
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val exceptionToLog = firestoreError ?: (error as? Exception)
+        if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+            handleFirestoreError(exceptionToLog, operationType, path)
+        }
+        throw error
+    }
 
-    fun observeCategoryBudgetsForMonth(month: String): Flow<List<CategoryBudgetEntity>> =
-        dao.observeCategoryBudgetsForMonth(month)
+    fun observeUserProfile(userId: String): Flow<UserProfileDoc?> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid"
+        emitAll(
+            userDoc(uid)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(
+                            UserProfileDoc::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    } else {
+                        null
+                    }
+                }
+                .logFirestoreStreamError(uid, OperationType.GET, path)
+        )
+    }
 
-    fun observeExpensesForMonth(month: String): Flow<List<ExpenseEntity>> =
-        dao.observeExpensesForMonth(month)
+    fun observeActiveCategories(userId: String): Flow<List<CategoryDoc>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/categories"
+        emitAll(
+            categoriesCol(uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        CategoryDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).filter { it.active }
+                        .sortedWith(compareBy<CategoryDoc> { it.custom }.thenBy { it.name.lowercase() })
+                }
+                .logFirestoreStreamError(uid, OperationType.LIST, path)
+        )
+    }
 
-    fun observeAllExpenses(): Flow<List<ExpenseEntity>> = dao.observeAllExpenses()
+    fun observeMonthlyBudget(userId: String, month: String): Flow<MonthlyBudgetDoc?> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/monthly_budgets/$month"
+        emitAll(
+            monthlyBudgetsCol(uid).document(month)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(
+                            MonthlyBudgetDoc::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    } else {
+                        null
+                    }
+                }
+                .logFirestoreStreamError(uid, OperationType.GET, path)
+        )
+    }
 
-    fun observeMessageHistory(): Flow<List<MessageHistoryEntity>> = dao.observeMessageHistory()
+    fun observeAllMonthlyBudgets(userId: String): Flow<List<MonthlyBudgetDoc>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/monthly_budgets"
+        emitAll(
+            monthlyBudgetsCol(uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        MonthlyBudgetDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.month }
+                }
+                .logFirestoreStreamError(uid, OperationType.LIST, path)
+        )
+    }
 
-    suspend fun ensureDefaultCategories() {
-        if (dao.getCategoryCount() == 0) {
-            val now = System.currentTimeMillis()
-            val defaults = SpendlyConfig.DEFAULT_CATEGORIES.map { (name, icon) ->
-                CategoryEntity(
-                    id = UUID.randomUUID().toString(),
-                    name = name,
-                    icon = icon,
-                    isCustom = false,
-                    isActive = true,
-                    createdAt = now,
-                    updatedAt = now
+    fun observeCategoryBudgetsForMonth(userId: String, month: String): Flow<List<CategoryBudgetDoc>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/category_budgets"
+        emitAll(
+            categoryBudgetsCol(uid)
+                .whereEqualTo("month", month)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        CategoryBudgetDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .logFirestoreStreamError(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeExpensesForMonth(userId: String, month: String): Flow<List<ExpenseDoc>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/expenses"
+        emitAll(
+            expensesCol(uid)
+                .whereEqualTo("month", month)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        ExpenseDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareByDescending<ExpenseDoc> { it.expenseDate }
+                            .thenByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    )
+                }
+                .logFirestoreStreamError(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeAllExpenses(userId: String): Flow<List<ExpenseDoc>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/expenses"
+        emitAll(
+            expensesCol(uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        ExpenseDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareByDescending<ExpenseDoc> { it.expenseDate }
+                            .thenByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    )
+                }
+                .logFirestoreStreamError(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeSavingsGoals(userId: String): Flow<List<SavingsGoalDoc>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/savings_goals"
+        emitAll(
+            savingsGoalsCol(uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        SavingsGoalDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreStreamError(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeMessageHistory(userId: String): Flow<List<MessageHistoryDoc>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/message_history"
+        emitAll(
+            messageHistoryCol(uid)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(50)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        MessageHistoryDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .logFirestoreStreamError(uid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun ensureUserInitialized(
+        userId: String,
+        displayName: String?,
+        email: String?,
+        rememberMeDefault: Boolean = true
+    ): Result<Unit> {
+        val path = "users/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            val profileSnap = userDoc(uid).get().await()
+            if (!profileSnap.exists()) {
+                val safeName = displayName?.trim()?.take(80)?.ifEmpty { null }
+                    ?: email?.substringBefore("@")?.take(80)?.ifEmpty { null }
+                    ?: "Spendly Member"
+                val safeEmail = (email ?: "").trim().take(120)
+                val payload = mapOf(
+                    "userId" to uid,
+                    "fullName" to safeName,
+                    "email" to safeEmail,
+                    "avatarEmoji" to "🌿",
+                    "themeMode" to ThemeModePreference.SYSTEM.name,
+                    "expenseAlertsEnabled" to true,
+                    "budgetCautionAlertsEnabled" to true,
+                    "overBudgetAlertsEnabled" to true,
+                    "friendlyToneEnabled" to true,
+                    "rememberMeEnabled" to rememberMeDefault,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+                userDoc(uid).set(payload).await()
             }
-            dao.upsertCategories(defaults)
+
+            val existingCategories = categoriesCol(uid).limit(1).get().await()
+            if (existingCategories.isEmpty) {
+                val batch = db.batch()
+                SpendlyConfig.DEFAULT_CATEGORIES.forEach { (name, icon) ->
+                    val docRef = categoriesCol(uid).document(UUID.randomUUID().toString())
+                    batch.set(
+                        docRef,
+                        mapOf(
+                            "name" to name,
+                            "icon" to icon,
+                            "custom" to false,
+                            "active" to true,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateUserProfile(
+        userId: String,
+        fullName: String,
+        avatarEmoji: String
+    ): SimpleActionResult {
+        when (val check = SpendlyValidators.validateFullName(fullName)) {
+            is ValidationResult.Invalid -> return SimpleActionResult.Error(check.message)
+            ValidationResult.Valid -> Unit
+        }
+        val path = "users/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            val resolvedEmoji = avatarEmoji.trim().take(16).ifEmpty { "🌿" }
+            userDoc(uid).update(
+                mapOf(
+                    "fullName" to fullName.trim(),
+                    "avatarEmoji" to resolvedEmoji,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            SimpleActionResult.Success
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            SimpleActionResult.Error(e.localizedMessage ?: "Failed to update profile.")
+        }
+    }
+
+    suspend fun updateUserSettings(
+        userId: String,
+        themeMode: ThemeModePreference? = null,
+        expenseAlertsEnabled: Boolean? = null,
+        budgetCautionAlertsEnabled: Boolean? = null,
+        overBudgetAlertsEnabled: Boolean? = null,
+        friendlyToneEnabled: Boolean? = null,
+        rememberMeEnabled: Boolean? = null
+    ): SimpleActionResult {
+        val path = "users/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            val updates = buildMap<String, Any> {
+                themeMode?.let { put("themeMode", it.name) }
+                expenseAlertsEnabled?.let { put("expenseAlertsEnabled", it) }
+                budgetCautionAlertsEnabled?.let { put("budgetCautionAlertsEnabled", it) }
+                overBudgetAlertsEnabled?.let { put("overBudgetAlertsEnabled", it) }
+                friendlyToneEnabled?.let { put("friendlyToneEnabled", it) }
+                rememberMeEnabled?.let { put("rememberMeEnabled", it) }
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            userDoc(uid).update(updates).await()
+            SimpleActionResult.Success
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            SimpleActionResult.Error(e.localizedMessage ?: "Failed to save settings.")
         }
     }
 
     suspend fun setMonthlyBudget(
+        userId: String,
         month: String,
         rawIncome: String,
         notes: String?
@@ -82,22 +391,46 @@ class SpendlyRepository(private val database: SpendlyDatabase) {
             is ValidationResult.Invalid -> return SimpleActionResult.Error(validation.message)
             ValidationResult.Valid -> Unit
         }
-        val income = SpendlyCalculations.toDecimal(rawIncome)
-        val existing = dao.getMonthlyBudget(month)
-        val now = System.currentTimeMillis()
-        dao.upsertMonthlyBudget(
-            MonthlyBudgetEntity(
-                month = month,
-                totalIncome = income.toPlainString(),
-                notes = notes?.trim()?.takeIf { it.isNotEmpty() },
-                createdAt = existing?.createdAt ?: now,
-                updatedAt = now
-            )
-        )
-        return SimpleActionResult.Success
+        val path = "users/$userId/monthly_budgets/$month"
+        return try {
+            val uid = requireUserId(userId)
+            val income = SpendlyCalculations.toDecimal(rawIncome).toPlainString()
+            val docRef = monthlyBudgetsCol(uid).document(month)
+            val existing = docRef.get().await()
+            val cleanedNotes = notes?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
+
+            if (existing.exists()) {
+                val updates = mutableMapOf<String, Any>(
+                    "totalIncome" to income,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (cleanedNotes != null) {
+                    updates["notes"] = cleanedNotes
+                } else if (existing.contains("notes")) {
+                    updates["notes"] = FieldValue.delete()
+                }
+                docRef.update(updates).await()
+            } else {
+                val payload = mapOf<String, Any?>(
+                    "month" to month,
+                    "totalIncome" to income,
+                    "notes" to cleanedNotes,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                docRef.set(payload).await()
+            }
+            SimpleActionResult.Success
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            SimpleActionResult.Error(e.localizedMessage ?: "Failed to save monthly budget.")
+        }
     }
 
     suspend fun createCategory(
+        userId: String,
         name: String,
         icon: String,
         month: String,
@@ -108,11 +441,6 @@ class SpendlyRepository(private val database: SpendlyDatabase) {
             ValidationResult.Valid -> Unit
         }
         val trimmedName = name.trim()
-        val existing = dao.getActiveCategories()
-        if (existing.any { it.name.equals(trimmedName, ignoreCase = true) }) {
-            return SimpleActionResult.Error("A category named '$trimmedName' already exists.")
-        }
-
         val planned = if (rawPlannedAmount.isBlank()) {
             BigDecimal.ZERO.setScale(2)
         } else {
@@ -122,41 +450,56 @@ class SpendlyRepository(private val database: SpendlyDatabase) {
             }
         }
 
-        val now = System.currentTimeMillis()
-        val categoryId = UUID.randomUUID().toString()
-        val resolvedIcon = icon.trim().ifEmpty { SpendlyConfig.emojiForCategory(trimmedName) }
+        val path = "users/$userId/categories"
+        return try {
+            val uid = requireUserId(userId)
+            val existing = categoriesCol(uid).get().await()
+                .toObjects(CategoryDoc::class.java)
+            if (existing.any { it.active && it.name.equals(trimmedName, ignoreCase = true) }) {
+                return SimpleActionResult.Error("A category named '$trimmedName' already exists.")
+            }
 
-        database.withTransaction {
-            dao.upsertCategory(
-                CategoryEntity(
-                    id = categoryId,
-                    name = trimmedName,
-                    icon = resolvedIcon,
-                    isCustom = true,
-                    isActive = true,
-                    createdAt = now,
-                    updatedAt = now
+            val categoryId = UUID.randomUUID().toString()
+            val resolvedIcon = icon.trim().take(16).ifEmpty { SpendlyConfig.emojiForCategory(trimmedName) }
+            val batch = db.batch()
+            batch.set(
+                categoriesCol(uid).document(categoryId),
+                mapOf(
+                    "name" to trimmedName,
+                    "icon" to resolvedIcon,
+                    "custom" to true,
+                    "active" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
             if (planned > BigDecimal.ZERO) {
-                dao.upsertCategoryBudget(
-                    CategoryBudgetEntity(
-                        id = UUID.randomUUID().toString(),
-                        categoryId = categoryId,
-                        categoryName = trimmedName,
-                        month = month,
-                        plannedAmount = planned.toPlainString(),
-                        createdAt = now,
-                        updatedAt = now
+                val budgetId = "${month}_${categoryId}"
+                batch.set(
+                    categoryBudgetsCol(uid).document(budgetId),
+                    mapOf(
+                        "categoryId" to categoryId,
+                        "categoryName" to trimmedName,
+                        "month" to month,
+                        "plannedAmount" to planned.toPlainString(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
             }
+            batch.commit().await()
+            SimpleActionResult.Success
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            SimpleActionResult.Error(e.localizedMessage ?: "Failed to create category.")
         }
-        return SimpleActionResult.Success
     }
 
     suspend fun setCategoryBudget(
-        category: CategoryEntity,
+        userId: String,
+        category: CategoryDoc,
         month: String,
         rawPlannedAmount: String
     ): SimpleActionResult {
@@ -164,27 +507,60 @@ class SpendlyRepository(private val database: SpendlyDatabase) {
             is ValidationResult.Invalid -> return SimpleActionResult.Error(validation.message)
             ValidationResult.Valid -> Unit
         }
-        val amount = SpendlyCalculations.toDecimal(rawPlannedAmount)
-        val existing = dao.getCategoryBudget(category.id, month)
-        val now = System.currentTimeMillis()
-        dao.upsertCategoryBudget(
-            CategoryBudgetEntity(
-                id = existing?.id ?: UUID.randomUUID().toString(),
-                categoryId = category.id,
-                categoryName = category.name,
-                month = month,
-                plannedAmount = amount.toPlainString(),
-                createdAt = existing?.createdAt ?: now,
-                updatedAt = now
-            )
-        )
-        return SimpleActionResult.Success
+        val budgetId = "${month}_${category.id}"
+        val path = "users/$userId/category_budgets/$budgetId"
+        return try {
+            val uid = requireUserId(userId)
+            val amount = SpendlyCalculations.toDecimal(rawPlannedAmount).toPlainString()
+            val docRef = categoryBudgetsCol(uid).document(budgetId)
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                docRef.update(
+                    mapOf(
+                        "categoryName" to category.name,
+                        "plannedAmount" to amount,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "categoryId" to category.id,
+                        "categoryName" to category.name,
+                        "month" to month,
+                        "plannedAmount" to amount,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            SimpleActionResult.Success
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            SimpleActionResult.Error(e.localizedMessage ?: "Failed to update category budget.")
+        }
     }
 
-    suspend fun deleteCategory(categoryId: String) {
-        database.withTransaction {
-            dao.deleteCategoryBudgetsForCategory(categoryId)
-            dao.deleteCategoryById(categoryId)
+    suspend fun deleteCategory(userId: String, categoryId: String): SimpleActionResult {
+        val path = "users/$userId/categories/$categoryId"
+        return try {
+            val uid = requireUserId(userId)
+            val relatedBudgets = categoryBudgetsCol(uid)
+                .whereEqualTo("categoryId", categoryId)
+                .get()
+                .await()
+            val batch = db.batch()
+            relatedBudgets.documents.forEach { batch.delete(it.reference) }
+            batch.delete(categoriesCol(uid).document(categoryId))
+            batch.commit().await()
+            SimpleActionResult.Success
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            SimpleActionResult.Error(e.localizedMessage ?: "Failed to delete category.")
         }
     }
 
@@ -193,15 +569,15 @@ class SpendlyRepository(private val database: SpendlyDatabase) {
      * Validate -> Calculate -> Save -> Generate message -> Persist history
      */
     suspend fun createExpense(
+        userId: String,
         rawAmount: String,
-        category: CategoryEntity,
+        category: CategoryDoc,
         paymentMethod: PaymentMethod,
         expenseDate: LocalDate,
         description: String,
         merchant: String? = null,
         notes: String? = null
     ): ExpenseActionResult {
-        // 1. Validate
         val validation = SpendlyValidators.validateExpenseInput(
             rawAmount = rawAmount,
             categoryName = category.name,
@@ -213,82 +589,104 @@ class SpendlyRepository(private val database: SpendlyDatabase) {
             return ExpenseActionResult.Error(validation.message)
         }
 
-        val amount = SpendlyCalculations.toDecimal(rawAmount)
-        val month = SpendlyCalculations.getMonthKey(expenseDate)
+        val path = "users/$userId/expenses"
+        return try {
+            val uid = requireUserId(userId)
+            val amount = SpendlyCalculations.toDecimal(rawAmount)
+            val month = SpendlyCalculations.getMonthKey(expenseDate)
 
-        // 2. Calculate impact before saving
-        val existingExpenses = dao.getExpensesForCategoryMonth(category.id, month)
-        val previousSpending = existingExpenses.fold(BigDecimal.ZERO.setScale(2)) { acc, item ->
-            acc + SpendlyCalculations.toDecimal(item.amount)
-        }
-        val budgetEntity = dao.getCategoryBudget(category.id, month)
-        val categoryBudget = budgetEntity?.let { SpendlyCalculations.toDecimal(it.plannedAmount) }
-            ?: BigDecimal.ZERO.setScale(2)
+            val monthExpensesSnap = expensesCol(uid)
+                .whereEqualTo("month", month)
+                .get()
+                .await()
+            val previousSpending = monthExpensesSnap
+                .toObjects(ExpenseDoc::class.java)
+                .filter { it.categoryId == category.id }
+                .fold(BigDecimal.ZERO.setScale(2)) { acc, item ->
+                    acc + SpendlyCalculations.toDecimal(item.amount)
+                }
 
-        val calculation = SpendlyCalculations.calculateExpenseImpact(
-            category = category.name,
-            categoryBudget = categoryBudget,
-            previousSpending = previousSpending,
-            newExpense = amount,
-            paymentMethod = paymentMethod
-        )
+            val budgetSnap = categoryBudgetsCol(uid).document("${month}_${category.id}").get().await()
+            val categoryBudget = budgetSnap.getString("plannedAmount")
+                ?.let { SpendlyCalculations.toDecimal(it) }
+                ?: BigDecimal.ZERO.setScale(2)
 
-        // 3. Save expense
-        val now = System.currentTimeMillis()
-        val expenseEntity = ExpenseEntity(
-            id = UUID.randomUUID().toString(),
-            amount = calculation.expenseAmount.toPlainString(),
-            categoryId = category.id,
-            categoryName = category.name,
-            paymentMethod = paymentMethod.code,
-            expenseDate = expenseDate.toString(),
-            month = month,
-            description = description.trim(),
-            merchant = merchant?.trim()?.takeIf { it.isNotEmpty() },
-            notes = notes?.trim()?.takeIf { it.isNotEmpty() },
-            createdAt = now,
-            updatedAt = now
-        )
-        dao.insertExpense(expenseEntity)
-
-        // 4. Generate context-aware varied notification message
-        val recentBodies = dao.getRecentMessageBodies(SpendlyConfig.MESSAGE_HISTORY_SIZE)
-        val generatedMessage = SpendlyMessageGenerator.generateMessage(
-            calc = calculation,
-            recentMessages = recentBodies,
-            customIcon = category.icon
-        )
-
-        // 5. Persist notification history
-        dao.insertMessageHistory(
-            MessageHistoryEntity(
-                title = generatedMessage.title,
-                body = generatedMessage.body,
-                categoryName = category.name,
-                budgetStatus = generatedMessage.budgetStatus.name,
-                createdAt = now
+            val calculation = SpendlyCalculations.calculateExpenseImpact(
+                category = category.name,
+                categoryBudget = categoryBudget,
+                previousSpending = previousSpending,
+                newExpense = amount,
+                paymentMethod = paymentMethod
             )
-        )
 
-        return ExpenseActionResult.Success(
-            calculation = calculation,
-            notification = generatedMessage
-        )
+            val expenseId = UUID.randomUUID().toString()
+            val expensePayload = mapOf<String, Any?>(
+                "amount" to calculation.expenseAmount.toPlainString(),
+                "categoryId" to category.id,
+                "categoryName" to category.name,
+                "paymentMethod" to paymentMethod.code,
+                "expenseDate" to expenseDate.toString(),
+                "month" to month,
+                "description" to description.trim().take(160),
+                "merchant" to merchant?.trim()?.take(100)?.takeIf { it.isNotEmpty() },
+                "notes" to notes?.trim()?.take(300)?.takeIf { it.isNotEmpty() },
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            expensesCol(uid).document(expenseId).set(expensePayload).await()
+
+            val recentBodies = runCatching {
+                messageHistoryCol(uid)
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(SpendlyConfig.MESSAGE_HISTORY_SIZE.toLong())
+                    .get()
+                    .await()
+                    .documents
+                    .mapNotNull { it.getString("body") }
+            }.getOrDefault(emptyList())
+
+            val generatedMessage = SpendlyMessageGenerator.generateMessage(
+                calc = calculation,
+                recentMessages = recentBodies,
+                customIcon = category.icon
+            )
+
+            runCatching {
+                val msgId = UUID.randomUUID().toString()
+                messageHistoryCol(uid).document(msgId).set(
+                    mapOf(
+                        "title" to generatedMessage.title.take(120),
+                        "body" to generatedMessage.body.take(400),
+                        "categoryName" to category.name.take(50),
+                        "budgetStatus" to generatedMessage.budgetStatus.name,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            ExpenseActionResult.Success(
+                calculation = calculation,
+                notification = generatedMessage
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            ExpenseActionResult.Error(e.localizedMessage ?: "Failed to save expense.")
+        }
     }
 
     suspend fun updateExpense(
+        userId: String,
         expenseId: String,
         rawAmount: String,
-        category: CategoryEntity,
+        category: CategoryDoc,
         paymentMethod: PaymentMethod,
         expenseDate: LocalDate,
         description: String,
         merchant: String? = null,
         notes: String? = null
     ): SimpleActionResult {
-        val existing = dao.getExpenseById(expenseId)
-            ?: return SimpleActionResult.Error("Expense not found.")
-
         val validation = SpendlyValidators.validateExpenseInput(
             rawAmount = rawAmount,
             categoryName = category.name,
@@ -300,127 +698,340 @@ class SpendlyRepository(private val database: SpendlyDatabase) {
             return SimpleActionResult.Error(validation.message)
         }
 
-        val amount = SpendlyCalculations.toDecimal(rawAmount)
-        val month = SpendlyCalculations.getMonthKey(expenseDate)
+        val path = "users/$userId/expenses/$expenseId"
+        return try {
+            val uid = requireUserId(userId)
+            val amount = SpendlyCalculations.toDecimal(rawAmount).toPlainString()
+            val month = SpendlyCalculations.getMonthKey(expenseDate)
+            val docRef = expensesCol(uid).document(expenseId)
+            val existing = docRef.get().await()
+            if (!existing.exists()) {
+                return SimpleActionResult.Error("Expense not found.")
+            }
 
-        dao.updateExpense(
-            existing.copy(
-                amount = amount.toPlainString(),
-                categoryId = category.id,
-                categoryName = category.name,
-                paymentMethod = paymentMethod.code,
-                expenseDate = expenseDate.toString(),
-                month = month,
-                description = description.trim(),
-                merchant = merchant?.trim()?.takeIf { it.isNotEmpty() },
-                notes = notes?.trim()?.takeIf { it.isNotEmpty() },
-                updatedAt = System.currentTimeMillis()
+            val cleanedMerchant = merchant?.trim()?.take(100)?.takeIf { it.isNotEmpty() }
+            val cleanedNotes = notes?.trim()?.take(300)?.takeIf { it.isNotEmpty() }
+            val updates = mutableMapOf<String, Any>(
+                "amount" to amount,
+                "categoryId" to category.id,
+                "categoryName" to category.name,
+                "paymentMethod" to paymentMethod.code,
+                "expenseDate" to expenseDate.toString(),
+                "month" to month,
+                "description" to description.trim().take(160),
+                "updatedAt" to FieldValue.serverTimestamp()
             )
-        )
-        return SimpleActionResult.Success
-    }
+            if (cleanedMerchant != null) {
+                updates["merchant"] = cleanedMerchant
+            } else if (existing.contains("merchant")) {
+                updates["merchant"] = FieldValue.delete()
+            }
+            if (cleanedNotes != null) {
+                updates["notes"] = cleanedNotes
+            } else if (existing.contains("notes")) {
+                updates["notes"] = FieldValue.delete()
+            }
 
-    suspend fun deleteExpense(expenseId: String) {
-        dao.deleteExpenseById(expenseId)
-    }
-
-    suspend fun copyBudgetsFromPreviousMonth(fromMonth: String, toMonth: String): SimpleActionResult {
-        val prevMonthly = dao.getMonthlyBudget(fromMonth)
-        val prevCategories = dao.getCategoryBudgetsForMonth(fromMonth)
-        if (prevMonthly == null && prevCategories.isEmpty()) {
-            return SimpleActionResult.Error("No budget found in $fromMonth to copy.")
+            docRef.update(updates).await()
+            SimpleActionResult.Success
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            SimpleActionResult.Error(e.localizedMessage ?: "Failed to update expense.")
         }
-        val now = System.currentTimeMillis()
-        database.withTransaction {
-            if (prevMonthly != null) {
-                dao.upsertMonthlyBudget(
-                    prevMonthly.copy(
-                        month = toMonth,
-                        createdAt = now,
-                        updatedAt = now
-                    )
+    }
+
+    suspend fun deleteExpense(userId: String, expenseId: String): SimpleActionResult {
+        val path = "users/$userId/expenses/$expenseId"
+        return try {
+            val uid = requireUserId(userId)
+            expensesCol(uid).document(expenseId).delete().await()
+            SimpleActionResult.Success
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            SimpleActionResult.Error(e.localizedMessage ?: "Failed to delete expense.")
+        }
+    }
+
+    suspend fun saveSavingsGoal(
+        userId: String,
+        goalId: String?,
+        name: String,
+        icon: String,
+        rawTargetAmount: String,
+        rawSavedAmount: String,
+        targetMonth: String?,
+        notes: String?
+    ): SimpleActionResult {
+        when (val check = SpendlyValidators.validateSavingsGoalInput(name, rawTargetAmount, rawSavedAmount)) {
+            is ValidationResult.Invalid -> return SimpleActionResult.Error(check.message)
+            ValidationResult.Valid -> Unit
+        }
+        val resolvedId = goalId ?: UUID.randomUUID().toString()
+        val path = "users/$userId/savings_goals/$resolvedId"
+        return try {
+            val uid = requireUserId(userId)
+            val target = SpendlyCalculations.toDecimal(rawTargetAmount).toPlainString()
+            val saved = SpendlyCalculations.toDecimal(rawSavedAmount.ifBlank { "0" }).toPlainString()
+            val cleanedIcon = icon.trim().take(16).ifEmpty { "🎯" }
+            val cleanedTargetMonth = targetMonth?.trim()?.take(20)?.takeIf { it.isNotEmpty() }
+            val cleanedNotes = notes?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
+            val docRef = savingsGoalsCol(uid).document(resolvedId)
+
+            if (goalId != null) {
+                val existing = docRef.get().await()
+                val updates = mutableMapOf<String, Any>(
+                    "name" to name.trim().take(80),
+                    "icon" to cleanedIcon,
+                    "targetAmount" to target,
+                    "savedAmount" to saved,
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (cleanedTargetMonth != null) updates["targetMonth"] = cleanedTargetMonth
+                else if (existing.contains("targetMonth")) updates["targetMonth"] = FieldValue.delete()
+                if (cleanedNotes != null) updates["notes"] = cleanedNotes
+                else if (existing.contains("notes")) updates["notes"] = FieldValue.delete()
+                docRef.update(updates).await()
+            } else {
+                val payload = mapOf<String, Any?>(
+                    "name" to name.trim().take(80),
+                    "icon" to cleanedIcon,
+                    "targetAmount" to target,
+                    "savedAmount" to saved,
+                    "targetMonth" to cleanedTargetMonth,
+                    "notes" to cleanedNotes,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                docRef.set(payload).await()
+            }
+            SimpleActionResult.Success
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            SimpleActionResult.Error(e.localizedMessage ?: "Failed to save goal.")
+        }
+    }
+
+    suspend fun addSavingsContribution(
+        userId: String,
+        goal: SavingsGoalDoc,
+        rawContribution: String
+    ): SimpleActionResult {
+        when (val check = SpendlyValidators.validateAmount(rawContribution)) {
+            is ValidationResult.Invalid -> return SimpleActionResult.Error(check.message)
+            ValidationResult.Valid -> Unit
+        }
+        val path = "users/$userId/savings_goals/${goal.id}"
+        return try {
+            val uid = requireUserId(userId)
+            val current = SpendlyCalculations.toDecimal(goal.savedAmount)
+            val delta = SpendlyCalculations.toDecimal(rawContribution)
+            val updated = SpendlyCalculations.toDecimal(current + delta)
+            savingsGoalsCol(uid).document(goal.id).update(
+                mapOf(
+                    "savedAmount" to updated.toPlainString(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            SimpleActionResult.Success
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            SimpleActionResult.Error(e.localizedMessage ?: "Failed to add contribution.")
+        }
+    }
+
+    suspend fun deleteSavingsGoal(userId: String, goalId: String): SimpleActionResult {
+        val path = "users/$userId/savings_goals/$goalId"
+        return try {
+            val uid = requireUserId(userId)
+            savingsGoalsCol(uid).document(goalId).delete().await()
+            SimpleActionResult.Success
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            SimpleActionResult.Error(e.localizedMessage ?: "Failed to delete savings goal.")
+        }
+    }
+
+    suspend fun copyBudgetsFromPreviousMonth(
+        userId: String,
+        fromMonth: String,
+        toMonth: String
+    ): SimpleActionResult {
+        val path = "users/$userId/monthly_budgets/$toMonth"
+        return try {
+            val uid = requireUserId(userId)
+            val prevMonthly = monthlyBudgetsCol(uid).document(fromMonth).get().await()
+                .takeIf { it.exists() }
+                ?.toObject(MonthlyBudgetDoc::class.java)
+            val prevCategories = categoryBudgetsCol(uid)
+                .whereEqualTo("month", fromMonth)
+                .get()
+                .await()
+                .toObjects(CategoryBudgetDoc::class.java)
+
+            if (prevMonthly == null && prevCategories.isEmpty()) {
+                return SimpleActionResult.Error("No budget found in $fromMonth to copy.")
+            }
+
+            if (prevMonthly != null) {
+                setMonthlyBudget(uid, toMonth, prevMonthly.totalIncome, prevMonthly.notes)
             }
             prevCategories.forEach { catBudget ->
-                val existing = dao.getCategoryBudget(catBudget.categoryId, toMonth)
-                dao.upsertCategoryBudget(
-                    catBudget.copy(
-                        id = existing?.id ?: UUID.randomUUID().toString(),
-                        month = toMonth,
-                        createdAt = existing?.createdAt ?: now,
-                        updatedAt = now
-                    )
-                )
+                val targetId = "${toMonth}_${catBudget.categoryId}"
+                val targetRef = categoryBudgetsCol(uid).document(targetId)
+                val existing = targetRef.get().await()
+                if (existing.exists()) {
+                    targetRef.update(
+                        mapOf(
+                            "categoryName" to catBudget.categoryName,
+                            "plannedAmount" to catBudget.plannedAmount,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    targetRef.set(
+                        mapOf(
+                            "categoryId" to catBudget.categoryId,
+                            "categoryName" to catBudget.categoryName,
+                            "month" to toMonth,
+                            "plannedAmount" to catBudget.plannedAmount,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
             }
+            SimpleActionResult.Success
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            SimpleActionResult.Error(e.localizedMessage ?: "Failed to copy budgets.")
         }
-        return SimpleActionResult.Success
     }
 
-    /**
-     * Ports POST /users/seed from backend/app/routes/users.py:
-     * Loads the ₹1,08,000 real-world monthly budget with 15 categories totaling ₹98,500.
-     */
-    suspend fun seedRealWorldBudget(month: String) {
-        val now = System.currentTimeMillis()
-        database.withTransaction {
-            dao.deleteAllExpenses()
-            dao.deleteAllCategoryBudgets()
-            dao.deleteAllMonthlyBudgets()
-            dao.deleteAllCategories()
-            dao.deleteAllMessageHistory()
+    suspend fun seedRealWorldBudget(userId: String, month: String): SimpleActionResult {
+        val path = "users/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            clearFinancialSubcollections(uid)
 
-            dao.upsertMonthlyBudget(
-                MonthlyBudgetEntity(
-                    month = month,
-                    totalIncome = SpendlyConfig.REAL_WORLD_SEED_INCOME.toPlainString(),
-                    notes = "Real-world monthly plan",
-                    createdAt = now,
-                    updatedAt = now
+            val batch = db.batch()
+            batch.set(
+                monthlyBudgetsCol(uid).document(month),
+                mapOf(
+                    "month" to month,
+                    "totalIncome" to SpendlyConfig.REAL_WORLD_SEED_INCOME.toPlainString(),
+                    "notes" to "Real-world monthly plan",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
-
-            val categories = mutableListOf<CategoryEntity>()
-            val budgets = mutableListOf<CategoryBudgetEntity>()
 
             SpendlyConfig.REAL_WORLD_SEED_CATEGORIES.forEach { (name, planned, icon) ->
                 val catId = UUID.randomUUID().toString()
-                categories += CategoryEntity(
-                    id = catId,
-                    name = name,
-                    icon = icon,
-                    isCustom = false,
-                    isActive = true,
-                    createdAt = now,
-                    updatedAt = now
+                batch.set(
+                    categoriesCol(uid).document(catId),
+                    mapOf(
+                        "name" to name,
+                        "icon" to icon,
+                        "custom" to false,
+                        "active" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-                budgets += CategoryBudgetEntity(
-                    id = UUID.randomUUID().toString(),
-                    categoryId = catId,
-                    categoryName = name,
-                    month = month,
-                    plannedAmount = planned.toPlainString(),
-                    createdAt = now,
-                    updatedAt = now
+                batch.set(
+                    categoryBudgetsCol(uid).document("${month}_${catId}"),
+                    mapOf(
+                        "categoryId" to catId,
+                        "categoryName" to name,
+                        "month" to month,
+                        "plannedAmount" to planned.toPlainString(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
             }
-
-            dao.upsertCategories(categories)
-            dao.upsertCategoryBudgets(budgets)
+            batch.commit().await()
+            SimpleActionResult.Success
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            SimpleActionResult.Error(e.localizedMessage ?: "Failed to load demo budget.")
         }
     }
 
-    /**
-     * Ports POST /users/reset from backend/app/routes/users.py:
-     * Clears all data and restores default categories.
-     */
-    suspend fun resetAllData() {
-        database.withTransaction {
-            dao.deleteAllExpenses()
-            dao.deleteAllCategoryBudgets()
-            dao.deleteAllMonthlyBudgets()
-            dao.deleteAllCategories()
-            dao.deleteAllMessageHistory()
+    suspend fun resetAllFinancialData(userId: String): SimpleActionResult {
+        val path = "users/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            clearFinancialSubcollections(uid)
+            val batch = db.batch()
+            SpendlyConfig.DEFAULT_CATEGORIES.forEach { (name, icon) ->
+                batch.set(
+                    categoriesCol(uid).document(UUID.randomUUID().toString()),
+                    mapOf(
+                        "name" to name,
+                        "icon" to icon,
+                        "custom" to false,
+                        "active" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            SimpleActionResult.Success
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            SimpleActionResult.Error(e.localizedMessage ?: "Failed to reset financial data.")
         }
-        ensureDefaultCategories()
+    }
+
+    suspend fun deleteAllUserDataForAccountDeletion(userId: String): Result<Unit> {
+        val path = "users/$userId"
+        return try {
+            val uid = requireUserId(userId)
+            clearFinancialSubcollections(uid)
+            userDoc(uid).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun clearFinancialSubcollections(uid: String) {
+        val subcollections = listOf(
+            expensesCol(uid),
+            categoryBudgetsCol(uid),
+            monthlyBudgetsCol(uid),
+            categoriesCol(uid),
+            savingsGoalsCol(uid),
+            messageHistoryCol(uid)
+        )
+        for (col in subcollections) {
+            val docs = col.get().await().documents
+            docs.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+        }
     }
 }

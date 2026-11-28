@@ -1,0 +1,144 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user's profile and persisted account settings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching document ID" },
+        "fullName": { "type": "string", "description": "User full display name" },
+        "email": { "type": "string", "description": "User email address from auth provider" },
+        "avatarEmoji": { "type": "string", "description": "Selected profile avatar emoji" },
+        "themeMode": { "type": "string", "enum": ["SYSTEM", "LIGHT", "DARK"], "description": "Appearance preference" },
+        "expenseAlertsEnabled": { "type": "boolean", "description": "Friendly expense notification banners enabled" },
+        "budgetCautionAlertsEnabled": { "type": "boolean", "description": "Caution threshold notifications enabled" },
+        "overBudgetAlertsEnabled": { "type": "boolean", "description": "Over-budget alert notifications enabled" },
+        "friendlyToneEnabled": { "type": "boolean", "description": "Playful message tone preference" },
+        "rememberMeEnabled": { "type": "boolean", "description": "Auto sign-in preference" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "fullName", "email", "avatarEmoji", "themeMode", "expenseAlertsEnabled", "budgetCautionAlertsEnabled", "overBudgetAlertsEnabled", "friendlyToneEnabled", "rememberMeEnabled", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Spending category belonging to a user.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Category display name" },
+        "icon": { "type": "string", "description": "Emoji icon" },
+        "description": { "type": "string", "description": "Optional description" },
+        "custom": { "type": "boolean", "description": "Whether created by the user" },
+        "active": { "type": "boolean", "description": "Whether category is active" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["name", "icon", "custom", "active", "createdAt", "updatedAt"]
+    },
+    "MonthlyBudget": {
+      "title": "MonthlyBudget",
+      "description": "User's monthly income / overall budget for a specific YYYY-MM month.",
+      "type": "object",
+      "properties": {
+        "month": { "type": "string", "description": "YYYY-MM month key" },
+        "totalIncome": { "type": "string", "description": "Exact BigDecimal string amount" },
+        "notes": { "type": "string", "description": "Optional income notes" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["month", "totalIncome", "createdAt", "updatedAt"]
+    },
+    "CategoryBudget": {
+      "title": "CategoryBudget",
+      "description": "Planned monthly allocation for a category in a given YYYY-MM month.",
+      "type": "object",
+      "properties": {
+        "categoryId": { "type": "string", "description": "Referenced category document ID" },
+        "categoryName": { "type": "string", "description": "Category name snapshot" },
+        "month": { "type": "string", "description": "YYYY-MM month key" },
+        "plannedAmount": { "type": "string", "description": "Exact BigDecimal string planned budget" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["categoryId", "categoryName", "month", "plannedAmount", "createdAt", "updatedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Recorded personal expense transaction scoped to a user and month.",
+      "type": "object",
+      "properties": {
+        "amount": { "type": "string", "description": "Exact BigDecimal string expense amount" },
+        "categoryId": { "type": "string", "description": "Category document ID" },
+        "categoryName": { "type": "string", "description": "Category display name" },
+        "paymentMethod": { "type": "string", "enum": ["UPI", "CASH", "CARD"], "description": "Payment method code" },
+        "expenseDate": { "type": "string", "description": "YYYY-MM-DD local date" },
+        "month": { "type": "string", "description": "YYYY-MM month key" },
+        "description": { "type": "string", "description": "Expense description" },
+        "merchant": { "type": "string", "description": "Optional merchant name" },
+        "notes": { "type": "string", "description": "Optional notes" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["amount", "categoryId", "categoryName", "paymentMethod", "expenseDate", "month", "description", "createdAt", "updatedAt"]
+    },
+    "SavingsGoal": {
+      "title": "SavingsGoal",
+      "description": "User's personal savings goal with target and current saved amounts.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Goal title" },
+        "icon": { "type": "string", "description": "Goal emoji icon" },
+        "targetAmount": { "type": "string", "description": "Exact BigDecimal string target amount" },
+        "savedAmount": { "type": "string", "description": "Exact BigDecimal string saved so far" },
+        "targetMonth": { "type": "string", "description": "Optional target YYYY-MM" },
+        "notes": { "type": "string", "description": "Optional goal notes" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["name", "icon", "targetAmount", "savedAmount", "createdAt", "updatedAt"]
+    },
+    "MessageHistory": {
+      "title": "MessageHistory",
+      "description": "Friendly context-aware spending notification generated after adding an expense.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Notification title" },
+        "body": { "type": "string", "description": "Notification body" },
+        "categoryName": { "type": "string", "description": "Related category name" },
+        "budgetStatus": { "type": "string", "enum": ["HEALTHY", "POSITIVE", "CAUTION", "LOW", "EXCEEDED"], "description": "Budget status at time of spend" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["title", "body", "categoryName", "budgetStatus", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user's profile and persisted settings"
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "User-scoped spending categories"
+    },
+    "/users/{userId}/monthly_budgets/{monthId}": {
+      "schema": { "$ref": "#/entities/MonthlyBudget" },
+      "description": "User-scoped monthly income budgets keyed by YYYY-MM"
+    },
+    "/users/{userId}/category_budgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/CategoryBudget" },
+      "description": "User-scoped per-category monthly planned allocations"
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "User-scoped expense transactions"
+    },
+    "/users/{userId}/savings_goals/{goalId}": {
+      "schema": { "$ref": "#/entities/SavingsGoal" },
+      "description": "User-scoped savings goals"
+    },
+    "/users/{userId}/message_history/{messageId}": {
+      "schema": { "$ref": "#/entities/MessageHistory" },
+      "description": "User-scoped friendly spending notification history"
+    }
+  }
+}

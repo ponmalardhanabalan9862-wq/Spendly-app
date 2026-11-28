@@ -61,3 +61,7 @@ frontend/spendly/pubspec.lock
 # Database
 *.sqlite3
 *.db
+
+# Firebase emulator logs
+*-debug.log
+

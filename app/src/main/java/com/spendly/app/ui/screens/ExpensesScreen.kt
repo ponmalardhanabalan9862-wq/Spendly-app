@@ -37,13 +37,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.spendly.app.R
-import com.spendly.app.data.local.ExpenseEntity
+import com.spendly.app.data.remote.ExpenseDoc
 import com.spendly.app.domain.PaymentMethod
 import com.spendly.app.domain.SpendlyCalculations
 import com.spendly.app.domain.SpendlyConfig
 import com.spendly.app.ui.SpendlyUiState
 import com.spendly.app.ui.components.ExpenseRowCard
-import com.spendly.app.ui.components.MonthSwitcherHeader
+import com.spendly.app.ui.components.MonthYearDropdownBar
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -52,14 +52,14 @@ import java.util.Locale
 @Composable
 fun ExpensesScreen(
     uiState: SpendlyUiState,
-    onPreviousMonth: () -> Unit,
-    onNextMonth: () -> Unit,
+    onMonthSelected: (Int) -> Unit,
+    onYearSelected: (Int) -> Unit,
     onCategoryFilterChange: (String?) -> Unit,
     onPaymentMethodFilterChange: (PaymentMethod?) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onClearFilters: () -> Unit,
-    onEditExpense: (ExpenseEntity) -> Unit,
-    onRequestDeleteExpense: (ExpenseEntity) -> Unit,
+    onEditExpense: (ExpenseDoc) -> Unit,
+    onRequestDeleteExpense: (ExpenseDoc) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val categoryIconMap = remember(uiState.categories) {
@@ -95,11 +95,12 @@ fun ExpensesScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item(key = "expenses_month_header") {
-                MonthSwitcherHeader(
-                    monthLabel = uiState.selectedMonthLabel,
-                    onPreviousMonth = onPreviousMonth,
-                    onNextMonth = onNextMonth
+            item(key = "expenses_month_year_bar") {
+                MonthYearDropdownBar(
+                    selectedMonth = uiState.selectedMonth,
+                    availableYears = uiState.availableYears,
+                    onMonthSelected = onMonthSelected,
+                    onYearSelected = onYearSelected
                 )
             }
 
@@ -199,7 +200,7 @@ fun ExpensesScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${filteredExpenses.size} ${if (filteredExpenses.size == 1) "expense" else "expenses"} • ${SpendlyConfig.formatCurrency(filteredTotal)}",
+                        text = "${filteredExpenses.size} ${if (filteredExpenses.size == 1) "transaction" else "transactions"} • ${SpendlyConfig.formatCurrency(filteredTotal)}",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -238,7 +239,7 @@ fun ExpensesScreen(
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
-                                text = if (hasActiveFilter) "No matching expenses" else stringResource(R.string.empty_expenses_title),
+                                text = if (hasActiveFilter) "No matching transactions" else stringResource(R.string.empty_expenses_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )

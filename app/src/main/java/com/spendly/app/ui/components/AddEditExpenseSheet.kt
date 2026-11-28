@@ -49,8 +49,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.spendly.app.R
-import com.spendly.app.data.local.CategoryEntity
-import com.spendly.app.data.local.ExpenseEntity
+import com.spendly.app.data.remote.CategoryDoc
+import com.spendly.app.data.remote.ExpenseDoc
 import com.spendly.app.domain.PaymentMethod
 import com.spendly.app.domain.SpendlyConfig
 import java.time.Instant
@@ -62,14 +62,14 @@ import java.util.Locale
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AddEditExpenseSheet(
-    categories: List<CategoryEntity>,
-    editingExpense: ExpenseEntity?,
+    categories: List<CategoryDoc>,
+    editingExpense: ExpenseDoc?,
     initialDate: LocalDate,
     isSaving: Boolean,
     onDismiss: () -> Unit,
     onSubmit: (
         amount: String,
-        category: CategoryEntity,
+        category: CategoryDoc,
         paymentMethod: PaymentMethod,
         date: LocalDate,
         description: String,

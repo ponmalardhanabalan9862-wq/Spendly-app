@@ -1,10 +1,59 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Spendly</string>
+
+    <!-- Authenticated Navigation -->
     <string name="nav_dashboard">Dashboard</string>
-    <string name="nav_expenses">Expenses</string>
+    <string name="nav_transactions">Transactions</string>
     <string name="nav_budgets">Budgets</string>
-    <string name="nav_updates">Updates</string>
+    <string name="nav_analytics">Analytics</string>
+    <string name="nav_savings">Savings</string>
+    <string name="nav_profile">Profile</string>
+    <string name="nav_settings">Account Settings</string>
+
+    <!-- Public Navigation & Homepage -->
+    <string name="public_nav_home">Home</string>
+    <string name="public_nav_about">About</string>
+    <string name="public_nav_features">Features</string>
+    <string name="public_nav_login">Login</string>
+    <string name="public_nav_signup">Sign Up</string>
+    <string name="hero_headline">Take Control of Your Money with Spendly.</string>
+    <string name="hero_subtitle">Your personal finance companion for effortless expense tracking, clear monthly budgets, real-time analytics, and steady savings progress.</string>
+    <string name="cta_get_started">Get Started</string>
+    <string name="cta_login">Login</string>
+    <string name="about_title">About Spendly</string>
+    <string name="about_body">Spendly is your personal finance companion, designed to make money management simple, organized, and insightful. Track your income, manage expenses, monitor budgets, and understand your spending habits with clear financial insights.</string>
+    <string name="features_title">Key Features</string>
+    <string name="how_it_works_title">How It Works</string>
+    <string name="benefits_title">Why People Choose Spendly</string>
+    <string name="security_title">Privacy &amp; Security</string>
+    <string name="cta_section_title">Ready to take control of your finances?</string>
+    <string name="cta_section_subtitle">Sign in securely with Google to sync your private budgets, transactions, and savings goals across sessions.</string>
+
+    <!-- Authentication -->
+    <string name="auth_login_title">Welcome back</string>
+    <string name="auth_login_subtitle">Sign in to access your private Spendly dashboard and financial insights.</string>
+    <string name="auth_signup_title">Create your Spendly account</string>
+    <string name="auth_signup_subtitle">Set up your profile and sign in securely with Google to start managing your finances.</string>
+    <string name="auth_continue_google">Continue with Google</string>
+    <string name="auth_signin_google">Sign in with Google</string>
+    <string name="auth_remember_me">Remember me on this device</string>
+    <string name="auth_forgot_password">Forgot password or account recovery?</string>
+    <string name="auth_forgot_title">Account Recovery</string>
+    <string name="auth_forgot_subtitle">Enter your registered email address to request a Firebase password reset link, or recover your Google sign-in account.</string>
+    <string name="auth_send_reset">Send Reset Link</string>
+    <string name="auth_accept_terms">I agree to the Spendly Terms &amp; Conditions and Privacy Policy</string>
+    <string name="auth_logout">Logout</string>
+    <string name="dialog_logout_title">Log out of Spendly?</string>
+    <string name="dialog_logout_message">Your financial data stays safely synced to your cloud account. You can sign back in anytime.</string>
+
+    <!-- Month & Year Dropdowns -->
+    <string name="label_month">Month</string>
+    <string name="label_year">Year</string>
+    <string name="cd_select_month">Select month</string>
+    <string name="cd_select_year">Select year</string>
+
+    <!-- Actions -->
     <string name="action_add_expense">Add Expense</string>
     <string name="action_edit_expense">Edit Expense</string>
     <string name="action_save_expense">Save Expense</string>
@@ -12,20 +61,25 @@
     <string name="action_cancel">Cancel</string>
     <string name="action_delete">Delete</string>
     <string name="action_save">Save</string>
+    <string name="action_save_changes">Save Changes</string>
     <string name="action_load_demo">Load Demo Budget</string>
-    <string name="action_reset_data">Reset All Data</string>
+    <string name="action_reset_data">Reset Financial Data</string>
     <string name="action_copy_prev_month">Copy Previous Month</string>
     <string name="action_see_all">See All</string>
     <string name="action_new_category">New Category</string>
-    <string name="label_monthly_budget">Monthly Budget</string>
-    <string name="label_spent">Spent</string>
-    <string name="label_remaining">Remaining</string>
+    <string name="action_add_goal">Add Goal</string>
+    <string name="action_add_savings">Add Savings</string>
+
+    <!-- Financial Labels -->
+    <string name="label_monthly_budget">Monthly Income</string>
+    <string name="label_spent">Total Expenses</string>
+    <string name="label_remaining">Available Balance</string>
     <string name="label_unallocated">Unallocated</string>
     <string name="label_allocated">Allocated</string>
     <string name="label_used">Used</string>
     <string name="label_payment_methods">Payment Methods</string>
     <string name="label_categories">Categories</string>
-    <string name="label_recent_expenses">Recent Expenses</string>
+    <string name="label_recent_expenses">Recent Transactions</string>
     <string name="label_amount">Amount</string>
     <string name="label_category">Category</string>
     <string name="label_payment_method">Payment Method</string>
@@ -33,25 +87,48 @@
     <string name="label_description">Description</string>
     <string name="label_merchant_optional">Merchant (optional)</string>
     <string name="label_notes_optional">Notes (optional)</string>
-    <string name="label_search_expenses">Search expenses</string>
+    <string name="label_search_expenses">Search transactions</string>
     <string name="label_all">All</string>
-    <string name="label_friendly_updates">Friendly Updates</string>
+    <string name="label_friendly_updates">Friendly Spending Updates</string>
     <string name="label_monthly_summaries">Monthly Summaries</string>
-    <string name="cd_previous_month">Previous month</string>
-    <string name="cd_next_month">Next month</string>
+    <string name="label_expense_breakdown">Expense Breakdown by Category</string>
+    <string name="label_income_vs_expense">Income vs. Expenses &amp; Savings</string>
+    <string name="label_savings_overview">Savings Overview</string>
+    <string name="label_savings_goals">Savings Goals</string>
+
+    <!-- Profile & Settings Sections -->
+    <string name="settings_section_personal">1. Personal Information</string>
+    <string name="settings_section_security">2. Account Security</string>
+    <string name="settings_section_password">3. Password Management</string>
+    <string name="settings_section_notifications">4. Notification Preferences</string>
+    <string name="settings_section_appearance">5. Appearance Settings</string>
+    <string name="settings_section_account">6. Account Management</string>
+    <string name="action_delete_account">Delete Account</string>
+    <string name="dialog_delete_account_title">Permanently delete account?</string>
+    <string name="dialog_delete_account_message">This permanently deletes your profile, budgets, transactions, savings goals, and message history from the cloud. Type DELETE below to confirm.</string>
+
+    <!-- Content Descriptions -->
+    <string name="cd_spendly_logo">Spendly logo</string>
+    <string name="cd_hero_preview">Spendly financial dashboard preview illustration</string>
+    <string name="cd_profile_menu">Open profile menu</string>
+    <string name="cd_navigate_back">Navigate back</string>
     <string name="cd_add_expense">Add new expense</string>
-    <string name="cd_delete_expense">Delete expense</string>
+    <string name="cd_delete_expense">Delete transaction</string>
     <string name="cd_edit_category_budget">Edit category budget</string>
     <string name="cd_dismiss_notification">Dismiss notification</string>
     <string name="cd_close_sheet">Close</string>
     <string name="cd_clear_search">Clear search</string>
+
+    <!-- Empty States & Dialogs -->
     <string name="empty_dashboard_title">Start your monthly plan</string>
     <string name="empty_dashboard_subtitle">Set your monthly income and category limits, or load the real-world ₹1,08,000 demo budget to explore right away.</string>
-    <string name="empty_expenses_title">No expenses yet</string>
-    <string name="empty_expenses_subtitle">Tap the + button to log your first expense for this month.</string>
+    <string name="empty_expenses_title">No transactions yet</string>
+    <string name="empty_expenses_subtitle">Tap the + button to log your first expense for the selected month and year.</string>
     <string name="empty_updates_title">No spending updates yet</string>
     <string name="empty_updates_subtitle">Add an expense to receive friendly, context-aware budget updates here.</string>
-    <string name="dialog_delete_expense_title">Delete expense?</string>
-    <string name="dialog_reset_title">Reset all data?</string>
-    <string name="dialog_reset_message">This will remove all categories, budgets, expenses, and message history on this device. Default categories will be restored.</string>
+    <string name="empty_savings_title">No savings goals yet</string>
+    <string name="empty_savings_subtitle">Create a goal for an emergency fund, travel, or major purchase and track every deposit.</string>
+    <string name="dialog_delete_expense_title">Delete transaction?</string>
+    <string name="dialog_reset_title">Reset financial data?</string>
+    <string name="dialog_reset_message">This will remove all budgets, transactions, savings goals, and spending updates from your cloud account and restore default categories. Your profile and preferences stay intact.</string>
 </resources>

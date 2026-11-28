@@ -58,20 +58,20 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.spendly.app.R
-import com.spendly.app.data.local.CategoryEntity
+import com.spendly.app.data.remote.CategoryDoc
 import com.spendly.app.domain.SpendlyConfig
 import com.spendly.app.ui.SpendlyUiState
-import com.spendly.app.ui.components.MonthSwitcherHeader
+import com.spendly.app.ui.components.MonthYearDropdownBar
 import java.math.BigDecimal
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BudgetSetupScreen(
     uiState: SpendlyUiState,
-    onPreviousMonth: () -> Unit,
-    onNextMonth: () -> Unit,
+    onMonthSelected: (Int) -> Unit,
+    onYearSelected: (Int) -> Unit,
     onSaveMonthlyBudget: (String, String?, (String?) -> Unit) -> Unit,
-    onSaveCategoryBudget: (CategoryEntity, String, (String?) -> Unit) -> Unit,
+    onSaveCategoryBudget: (CategoryDoc, String, (String?) -> Unit) -> Unit,
     onCreateCategory: (String, String, String, (String?) -> Unit) -> Unit,
     onDeleteCategory: (String, String) -> Unit,
     onCopyPreviousMonth: () -> Unit,
@@ -83,7 +83,7 @@ fun BudgetSetupScreen(
     val totals = uiState.dashboardTotals
 
     var showIncomeDialog by remember { mutableStateOf(false) }
-    var editingCategory by remember { mutableStateOf<CategoryEntity?>(null) }
+    var editingCategory by remember { mutableStateOf<CategoryDoc?>(null) }
     var showNewCategoryDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
 
@@ -110,11 +110,12 @@ fun BudgetSetupScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item(key = "budget_month_header") {
-                MonthSwitcherHeader(
-                    monthLabel = uiState.selectedMonthLabel,
-                    onPreviousMonth = onPreviousMonth,
-                    onNextMonth = onNextMonth
+            item(key = "budget_month_year_bar") {
+                MonthYearDropdownBar(
+                    selectedMonth = uiState.selectedMonth,
+                    availableYears = uiState.availableYears,
+                    onMonthSelected = onMonthSelected,
+                    onYearSelected = onYearSelected
                 )
             }
 
@@ -131,11 +132,16 @@ fun BudgetSetupScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp)
+                            ) {
                                 Text(
-                                    text = stringResource(R.string.label_monthly_budget),
+                                    text = "${stringResource(R.string.label_monthly_budget)} • ${uiState.selectedMonthLabel}",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
@@ -147,6 +153,7 @@ fun BudgetSetupScreen(
                             Button(
                                 onClick = { showIncomeDialog = true },
                                 shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                                 modifier = Modifier.testTag("edit_monthly_income_button")
                             ) {
                                 Icon(
@@ -155,7 +162,7 @@ fun BudgetSetupScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Set Income")
+                                Text("Set Income", maxLines = 1)
                             }
                         }
 
@@ -323,7 +330,7 @@ fun BudgetSetupScreen(
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             }
                         )
-                        if (category.isCustom) {
+                        if (category.custom) {
                             IconButton(
                                 onClick = { onDeleteCategory(category.id, category.name) },
                                 modifier = Modifier
@@ -423,7 +430,7 @@ private fun MonthlyIncomeDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Budget for $monthLabel") },
+        title = { Text("Income for $monthLabel") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
@@ -470,7 +477,7 @@ private fun MonthlyIncomeDialog(
 
 @Composable
 private fun CategoryBudgetDialog(
-    category: CategoryEntity,
+    category: CategoryDoc,
     initialAmount: String,
     monthLabel: String,
     onDismiss: () -> Unit,
