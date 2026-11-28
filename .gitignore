@@ -1,0 +1,63 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.pyc
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+*.so
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Secrets — NEVER commit these (spec section 50, 51)
+.env
+*.env
+credentials.json
+service-account*.json
+firebase-adminsdk*.json
+*-service-account.json
+google-credentials.json
+
+# Firebase service account key — the most critical secret
+serviceAccountKey.json
+*serviceAccountKey*.json
+
+# AWS
+.aws/
+aws-credentials
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test/coverage
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# Flutter (Phase 7)
+frontend/spendly/.dart_tool/
+frontend/spendly/.flutter-plugins
+frontend/spendly/.flutter-plugins-dependencies
+frontend/spendly/build/
+frontend/spendly/*.g.dart
+frontend/spendly/pubspec.lock
+
+# Database
+*.sqlite3
+*.db
