@@ -245,6 +245,12 @@ fun AddEditExpenseSheet(
                     )
                 }
             }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Label for tracking only — Spendly never asks for bank details, card numbers, or UPI IDs/PINs.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             Spacer(modifier = Modifier.height(14.dp))
 

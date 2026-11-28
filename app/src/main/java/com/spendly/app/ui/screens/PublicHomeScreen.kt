@@ -352,6 +352,33 @@ fun PublicHomeScreen(
                                 }
                             }
 
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("hero_no_bank_badge")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Shield,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "100% manual & safe — no bank account, UPI ID/PIN, card number, or mobile number ever required.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = MaterialTheme.shapes.extraLarge,
@@ -603,6 +630,11 @@ fun PublicHomeScreen(
                                     text = "Your financial records are protected at every layer of Spendly's cloud architecture:",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                SecurityBullet(
+                                    icon = Icons.Rounded.Payments,
+                                    title = "No Bank Account, Card, or UPI Linking",
+                                    body = "Spendly never asks for bank account numbers, debit or credit card details, UPI IDs/PINs, OTPs, or mobile numbers. Payment methods (UPI, Cash, Card) are simple labels you pick for tracking only."
                                 )
                                 SecurityBullet(
                                     icon = Icons.Rounded.Lock,
