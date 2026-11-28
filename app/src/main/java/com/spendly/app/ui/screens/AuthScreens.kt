@@ -206,6 +206,8 @@ fun LoginScreen(
                 ) {
                     Text(stringResource(R.string.auth_forgot_password))
                 }
+
+                GoogleDataTransparencyCard()
             }
         }
 
@@ -397,11 +399,7 @@ fun SignUpScreen(
                     }
                 }
 
-                Text(
-                    text = "Spendly uses Firebase Authentication with Google Sign-In to protect your financial account without storing passwords locally. Duplicate accounts for the same Google identity are automatically prevented.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                GoogleDataTransparencyCard()
             }
         }
 
@@ -654,3 +652,80 @@ private fun AuthMessageBanner(
         }
     }
 }
+
+@Composable
+private fun GoogleDataTransparencyCard(
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("google_data_transparency_card"),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Security,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "What Spendly fetches from your Google account",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            TransparencyLine(
+                positive = true,
+                text = "Fetched: Only your Full Name, Email Address, and Unique Account ID to set up and isolate your private Spendly workspace."
+            )
+            TransparencyLine(
+                positive = false,
+                text = "Never collected: Mobile/phone number, Gmail emails, contacts, bank/UPI passwords, or your Google password."
+            )
+            Text(
+                text = "You can edit your display name or permanently delete your account and cloud data anytime in Account Settings.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun TransparencyLine(
+    positive: Boolean,
+    text: String
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Icon(
+            imageVector = if (positive) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+            contentDescription = null,
+            tint = if (positive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(16.dp)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
