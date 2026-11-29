@@ -65,3 +65,10 @@ frontend/spendly/pubspec.lock
 # Firebase emulator logs
 *-debug.log
 
+# Android & Gradle local caches
+.gradle/
+.kotlin/
+.build-outputs/
+app/build/
+local.properties
+debug.keystore
