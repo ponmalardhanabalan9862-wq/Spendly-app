@@ -55,6 +55,12 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     awaitClose { removeAuthStateListener(listener) }
 }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
@@ -87,7 +93,7 @@ fun attemptAutoSignIn(
 
     scope.launch {
         try {
-            val activity = context as? Activity
+            val activity = context.findActivity()
             if (activity == null) {
                 onUnauthenticated()
                 return@launch
@@ -129,7 +135,7 @@ fun onGoogleSignInClicked(
 
     scope.launch {
         try {
-            val activity = context as? Activity
+            val activity = context.findActivity()
             if (activity == null) {
                 onAuthError("Unable to start Google Sign-In from this screen context.")
                 return@launch

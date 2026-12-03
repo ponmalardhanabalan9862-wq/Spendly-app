@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -55,14 +58,16 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Prepare debug keystore
+      - name: Prepare signing keystore
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           KEYSTORE_OK=false
+          USED_PROJECT_KEYSTORE=false
           if [ -f debug.keystore ]; then
             if keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
               KEYSTORE_OK=true
+              USED_PROJECT_KEYSTORE=true
             fi
           fi
 
@@ -71,6 +76,7 @@ jobs:
             tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore || true
             if keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
               KEYSTORE_OK=true
+              USED_PROJECT_KEYSTORE=true
             else
               echo "Decoded debug.keystore failed verification; clearing..."
               rm -f debug.keystore
@@ -82,6 +88,7 @@ jobs:
             printf '%s' "${DEBUG_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 -d > debug.keystore || true
             if keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
               KEYSTORE_OK=true
+              USED_PROJECT_KEYSTORE=true
             else
               echo "Secret DEBUG_KEYSTORE_BASE64 failed verification; clearing..."
               rm -f debug.keystore
@@ -99,10 +106,9 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
-            {
-              echo "> **Note:** Built with a fallback debug keystore because \`debug.keystore.base64\` was not found. If Google Sign-In fails on your phone, also add the \`DEBUG_KEYSTORE_BASE64\` secret from AI Studio's \`debug.keystore.base64\` file."
-            } >> "$GITHUB_STEP_SUMMARY"
           fi
+
+          echo "USED_PROJECT_KEYSTORE=${USED_PROJECT_KEYSTORE}" >> "$GITHUB_ENV"
 
       - name: Prepare Firebase config
         env:
@@ -142,10 +148,10 @@ jobs:
             fi
           fi
 
-      - name: Build Spendly APK
+      - name: Build installable Spendly Release APK
         run: |
           set -o pipefail
-          gradle :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee gradle-build.log
+          gradle :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee gradle-build.log
 
       - name: Publish failure details to Summary
         if: failure()
@@ -161,14 +167,55 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Prepare shareable APK file
+      - name: Verify APK signature and prepare installable APK
         run: |
           mkdir -p release-apk
-          cp app/build/outputs/apk/debug/app-debug.apk release-apk/Spendly-Android.apk
+          APK_SRC="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "${APK_SRC}" ]; then
+            echo "::error::Expected APK not found at ${APK_SRC}"
+            exit 1
+          fi
 
-      - name: Upload Spendly-Android-APK.zip
+          cp "${APK_SRC}" release-apk/Spendly-Android.apk
+
+          APKSIGNER="${ANDROID_HOME}/build-tools/36.0.0/apksigner"
+          VERIFY_OUT="$("${APKSIGNER}" verify --verbose --print-certs release-apk/Spendly-Android.apk)"
+          echo "${VERIFY_OUT}"
+
+          APK_SHA1="$(printf '%s\n' "${VERIFY_OUT}" | grep -i 'SHA-1 digest' | head -n 1 | awk '{print tolower($NF)}')"
+          EXPECTED_SHA1="$(python3 -c "import json; d=json.load(open('app/google-services.json')); hashes=[o.get('android_info',{}).get('certificate_hash','').lower() for c in d.get('client',[]) for o in c.get('oauth_client',[]) if o.get('android_info',{}).get('certificate_hash')]; print(hashes[0] if hashes else '')")"
+
+          {
+            echo "### Spendly APK Build Ready"
+            echo "- **File:** \`Spendly-Android.apk\` ($(du -h release-apk/Spendly-Android.apk | cut -f1))"
+            echo "- **APK SHA-1:** \`${APK_SHA1}\`"
+            if [ -n "${EXPECTED_SHA1}" ] && [ "${APK_SHA1}" = "${EXPECTED_SHA1}" ]; then
+              echo "- **Google Sign-In Certificate Match:** Verified (matches Firebase OAuth SHA-1)"
+            else
+              echo "- **WARNING — Google Sign-In Certificate Mismatch:** APK SHA-1 (\`${APK_SHA1}\`) does NOT match Firebase's registered SHA-1 (\`${EXPECTED_SHA1}\`)."
+              echo "  - Add the \`DEBUG_KEYSTORE_BASE64\` secret (from AI Studio's \`debug.keystore.base64\`) in GitHub **Settings -> Secrets and variables -> Actions**, then re-run this workflow so Google Sign-In works on your phone."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Spendly-Android-APK.zip Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Spendly-Android-APK
           path: release-apk/Spendly-Android.apk
           if-no-files-found: error
+
+      - name: Publish direct Spendly-Android.apk on GitHub Releases
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view latest-apk >/dev/null 2>&1; then
+            gh release upload latest-apk release-apk/Spendly-Android.apk --clobber
+          else
+            gh release create latest-apk release-apk/Spendly-Android.apk \
+              --title "Spendly Android APK (Latest)" \
+              --notes "Direct installable Spendly-Android.apk (no ZIP extraction required)."
+          fi
+          {
+            echo "- **Direct APK Download (no unzip needed):** Open **Releases -> Spendly Android APK (Latest)** in your GitHub repo and tap \`Spendly-Android.apk\`."
+          } >> "$GITHUB_STEP_SUMMARY"
